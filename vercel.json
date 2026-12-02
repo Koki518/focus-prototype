@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "api/track.js": { "includeFiles": "db/schema.sql" }
+  }
+}
