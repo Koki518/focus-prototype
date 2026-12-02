@@ -19,7 +19,9 @@ before(async () => {
   if (skip) return;
   server = await start(0);
   BASE = 'http://127.0.0.1:' + server.address().port + '/';
-  browser = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
+  // A cold start on a busy CI machine can take long, so allow 2 minutes, and try once more if it fails.
+  const launch = () => require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 120000, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  try { browser = await launch(); } catch (e) { console.error('Chrome did not start, trying again:', e.message); browser = await launch(); }
 });
 after(async () => { if (browser) await browser.close(); if (server) server.close(); });
 

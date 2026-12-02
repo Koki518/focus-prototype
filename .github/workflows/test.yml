@@ -16,6 +16,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 20
     strategy:
+      fail-fast: false   # one failing Node version does not cancel the other
       matrix:
         node: [20, 22]
     steps:
