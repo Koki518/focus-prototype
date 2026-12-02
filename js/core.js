@@ -173,6 +173,35 @@
     return USERNAME_RE.test(u) ? u : '';
   }
 
+  /* ---------- voice choice ---------- */
+  // Phones offer many voices. iPhones list joke voices first (Albert, Bad News, Bubbles...) and old
+  // robotic ones (Fred, Eloquence voices like Eddy or Grandma), so taking the first English voice often
+  // gives a terrible one. This ranks them: natural / enhanced voices first, never the joke ones.
+  const BAD_VOICES = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|fred|good news|hysterical|jester|junior|kathy|organ|pipe organ|princess|ralph|superstar|trinoids|whisper|wobble|zarvox|eddy|flo|grandma|grandpa|reed|rocko|sandy|shelley)\b/i;
+  const GOOD_VOICES = /\b(samantha|ava|allison|susan|zoe|nicky|evan|nathan|joelle|noelle|tom|alex|karen|daniel|serena|moira|tessa|aria|jenny|guy|libby|sonia|ryan)\b/i;
+  function voiceScore(v, lang) {
+    const want = String(lang || 'en-US').toLowerCase(), base = want.slice(0, 2);
+    const vl = String(v.lang || '').toLowerCase().replace('_', '-'), name = String(v.name || '');
+    if (!vl.startsWith(base)) return -Infinity;        // other language
+    if (BAD_VOICES.test(name)) return -1000;           // joke and robotic voices: only if nothing else
+    let score = vl === want ? 40 : 20;
+    if (/premium|enhanced|natural|neural|online/i.test(name)) score += 30;   // the best-sounding voices
+    if (GOOD_VOICES.test(name)) score += 25;
+    if (/^google/i.test(name)) score += 20;            // Chrome's and Android's own voice: clear and natural
+    if (/espeak|compact/i.test(name)) score -= 30;     // very synthetic
+    if (v.localService) score += 3;                    // works offline
+    if (v.default) score += 2;
+    return score;
+  }
+  function bestVoice(voices, lang) {
+    let best = null, bestScore = -Infinity;
+    for (const v of voices || []) {
+      const sc = voiceScore(v, lang);
+      if (sc > bestScore) { best = v; bestScore = sc; }
+    }
+    return bestScore > -Infinity ? best : null;
+  }
+
   /* ---------- CSV ---------- */
   function csvCell(v) {
     let t = String(v == null ? '' : v);
@@ -190,5 +219,6 @@
     newMotion, pushSample, windowMean, gravityResidual, updateMotion, resetMotion, isStill, isMovingLong, nextFace,
     advance, sessionStats, penaltyKind, PRESET_PENALTIES, csvCell, toCSV,
     USERNAME_RE, usernameBase, makeUsername, normalizeUsername,
+    voiceScore, bestVoice,
   };
 });

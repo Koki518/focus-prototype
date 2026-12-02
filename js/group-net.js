@@ -14,6 +14,9 @@
   function secureChannel(key, goneSub, gone, onMessage, onError) {
     const report = onError || (() => {});
     let transport = null, closed = false, out = Promise.resolve(), inq = Promise.resolve();
+    // Every message is encrypted with a fresh random IV, so the same text twice is the same message
+    // (it came through two brokers, or a broker replayed it on reconnect).
+    const seen = new Set(), seenOrder = [];
     const api = {
       get connected() { return !!transport && !closed && transport.connected; },
       attach(t) { transport = t; },
@@ -24,6 +27,10 @@
         }).catch(report);
         return out;
       },
+      // Encrypts a message now, to be sent later with sendNow (when there will be no time to encrypt).
+      prepare(sub, data) { return RoomCrypto.seal(key, sub, data); },
+      // Sends an already encrypted message at once (e.g. while the page is being hidden or closed).
+      sendNow(sub, txt, retain) { if (transport && !closed) transport.pub(sub, txt, retain); },
       // "I left": sent at once, without waiting for encryption (used when the page closes).
       sayGone() { if (transport && !closed) transport.pub(goneSub, gone, true); },
       close() {
@@ -32,6 +39,10 @@
       },
       receive(sub, txt) {
         if (!txt || closed) return inq;   // empty messages cannot be checked, so they are ignored
+        const id = sub + ' ' + txt;
+        if (seen.has(id)) return inq;
+        seen.add(id); seenOrder.push(id);
+        if (seenOrder.length > 1000) seen.delete(seenOrder.shift());
         inq = inq.then(async () => {
           let data;
           try { data = await RoomCrypto.open(key, sub, txt); } catch (e) { return; }   // not from this room
@@ -43,43 +54,49 @@
     return api;
   }
 
-  // MQTT transport. Tries the brokers in turn until one answers.
+  // MQTT transport. Connects to every broker at the same time and sends each message to all of them.
+  // Two phones then meet as long as there is one broker both can reach, even if one network blocks or
+  // slows down the other broker. (Before, a slow broker made a phone switch to the next one, and two
+  // phones could end up on different brokers, both "Live", never seeing each other.)
+  // The same message arriving from two brokers is delivered once (see secureChannel.receive).
   function mqttTransport(o) {
-    let i = 0, client = null;
+    const clients = [];
+    let giveUp = null, everConnected = false;
+    const anyConnected = () => clients.some((c) => c.connected);
     const api = {
-      connected: false,
+      get connected() { return anyConnected(); },
       pub(sub, txt, retain) {
-        if (!client) return;
-        try { client.publish(o.base + '/' + sub, txt, { qos: 0, retain: !!retain }); } catch (e) { /* offline: presence is re-sent every 5 s */ }
+        for (const c of clients) {
+          // while a broker is unreachable, its messages wait in the library and go out when it is back
+          try { c.publish(o.base + '/' + sub, txt, { qos: 0, retain: !!retain }); } catch (e) { /* presence is re-sent every 5 s */ }
+        }
       },
-      close() { try { if (client) client.end(false); } catch (e) { /* already closed */ } client = null; api.connected = false; },
+      close() {
+        clearTimeout(giveUp);
+        for (const c of clients.splice(0)) { try { c.end(false); } catch (e) { /* already closed */ } }
+      },
     };
-    function attempt() {
-      const c = o.mqtt.connect(o.brokers[i % o.brokers.length], {
+    const status = () => o.onStatus(anyConnected() ? 'Live' : everConnected ? 'Reconnecting…' : 'Connecting…');
+    for (const url of o.brokers) {
+      const c = o.mqtt.connect(url, {
         clientId: 'stpd_' + o.memberId + '_' + o.randomId(4), clean: true, keepalive: 30, reconnectPeriod: 3000, connectTimeout: 8000,
         will: { topic: o.base + '/' + o.goneSub, payload: o.gone, qos: 0, retain: true },   // sent by the server if this phone drops off
       });
-      client = c;
-      let connectedOnce = false;
-      const fail = setTimeout(() => {
-        if (connectedOnce || client !== c) return;
-        try { c.end(true); } catch (e) { /* ignore */ }
-        i += 1;
-        if (i < o.brokers.length * 2) attempt(); else o.onStatus('Could not connect');
-      }, 9000);
+      clients.push(c);
       c.on('connect', () => {
-        connectedOnce = true; clearTimeout(fail); api.connected = true;
+        everConnected = true;
         c.subscribe(o.base + '/#', { qos: 0 });
-        o.onStatus('Live'); o.onConnect();
+        o.onStatus('Live');
+        o.onConnect();   // the app re-sends its presence (and the host its settings), so this broker has them too
       });
-      c.on('reconnect', () => o.onStatus('Reconnecting…'));
-      c.on('offline', () => { api.connected = false; o.onStatus('Offline'); });
-      c.on('close', () => { api.connected = false; });
+      c.on('offline', status);
+      c.on('close', status);
       c.on('message', (topic, payload) => {
         if (topic.startsWith(o.base + '/')) o.onRaw(topic.slice(o.base.length + 1), payload.toString());
       });
     }
-    attempt();
+    // no broker at all after 20 s: say so (the library keeps trying in the background)
+    giveUp = setTimeout(() => { if (!anyConnected() && clients.length) o.onStatus('Could not connect'); }, 20000);
     return api;
   }
 
