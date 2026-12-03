@@ -1,0 +1,11 @@
+Voice clips used by the app (face-down.mp3, face-up.mp3, phone-moved.mp3, friend-picked-up.mp3).
+
+Made with Piper (https://github.com/OHF-Voice/piper1-gpl), a text-to-speech program that runs offline,
+using the voice "en_US-ljspeech-high". That voice was trained on the LJ Speech dataset
+(https://keithito.com/LJ-Speech-Dataset/), which is in the public domain, so these clips can be used freely.
+Piper itself is GPL software, but its licence does not apply to the audio it produces.
+
+To change a phrase: install Piper (pip install piper-tts), download en_US-ljspeech-high.onnx and its .json
+from https://huggingface.co/rhasspy/piper-voices, then run for example:
+  echo "Face down." | piper -m en_US-ljspeech-high.onnx -f face-down.wav
+and convert it to a small mono MP3 (about 48 kbit/s).

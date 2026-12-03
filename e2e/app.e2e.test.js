@@ -20,7 +20,7 @@ before(async () => {
   server = await start(0);
   BASE = 'http://127.0.0.1:' + server.address().port + '/';
   // A cold start on a busy CI machine can take long, so allow 2 minutes, and try once more if it fails.
-  const launch = () => require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 120000, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+  const launch = () => require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 120000, args: ['--no-sandbox', '--disable-dev-shm-usage', '--autoplay-policy=no-user-gesture-required'] });
   try { browser = await launch(); } catch (e) { console.error('Chrome did not start, trying again:', e.message); browser = await launch(); }
 });
 after(async () => { if (browser) await browser.close(); if (server) server.close(); });
@@ -200,13 +200,13 @@ test('group: a pick-up is announced out loud to the others, even when the phone 
   await click(host, '#btnEnable'); await click(mem, '#btnEnable');
   await click(host, '#btnSimDown'); await click(mem, '#btnSimDown');
   await waitFor(mem, () => S.session.phase === 'focusing' && !!leaveAlert, 'member focusing, leave alert ready', 5000);
-  await host.evaluate(() => { window.__said = []; window.say = (t, fb) => { window.__said.push(t); }; });
+  await host.evaluate(() => { window.__said = []; window.announce = (clip, t) => { window.__said.push(clip + ': ' + t); }; });
 
   // the member leaves the app: the prepared alert is sent at once, without waiting for encryption
   await mem.evaluate(() => { window.__now = 0; const o = S.net.sendNow; S.net.sendNow = (...a) => { window.__now += 1; return o(...a); }; registerPickup('left_app'); });
   assert.equal(await mem.evaluate(() => window.__now), 1, 'sent with sendNow');
   await setVisibility(mem, 'hidden');   // as on a phone: the app is now in the background
-  await waitFor(host, () => window.__said.includes('Koki picked up their phone'), 'spoken on the host phone', 5000);
+  await waitFor(host, () => window.__said.includes('friend_picked_up: Koki picked up their phone'), 'spoken on the host phone', 5000);
   await waitFor(host, () => { const m = [...S.members.values()].find((x) => x.name === 'Koki'); return m && m.status === 'away' && m.pickups === 1; }, 'seat shows "Left the app"', 3000);
 
   // back, face-down again, then picked up normally: announced again, once
@@ -224,6 +224,30 @@ test('group: a pick-up is announced out loud to the others, even when the phone 
   await mem.evaluate(() => S.net.sayGone());
   await waitFor(host, (id) => S.members.has(id) && S.members.get(id).status === 'away', 'seat kept as away', 3000, memberId);
   await host.close(); await mem.close();
+  noPageErrors();
+});
+
+test('the alerts use the recorded voice clips, not the device voice', { skip }, async () => {
+  const p = await open('?demo=1&track=0&speed=10', 'voice');
+  await startSolo(p, 1);   // the taps unlock audio and load the clips
+  await waitFor(p, () => Object.keys(clipBuffers).length === 4, 'all four clips loaded and decoded', 8000);
+  const lengths = await p.evaluate(() => Object.fromEntries(Object.entries(clipBuffers).map(([k, b]) => [k, Math.round(b.duration * 10) / 10])));
+  for (const [k, sec] of Object.entries(lengths)) assert.ok(sec > 0.3 && sec < 3, k + ' lasts ' + sec + ' s');
+  await p.evaluate(() => { window.__device = 0; const o = speechSynthesis.speak.bind(speechSynthesis); speechSynthesis.speak = (u) => { window.__device += 1; return o(u); }; });
+  await click(p, '#btnSimDown');
+  await waitFor(p, () => S.session.phase === 'focusing', 'focusing', 4000);
+  assert.equal(await p.evaluate(() => speechState.clip), true, 'a clip was played');
+  assert.equal(await p.evaluate(() => window.__device), 0, 'the robotic device voice was not used');
+  await click(p, '#btnSimUp');
+  await waitFor(p, () => S.session.phase === 'paused', 'paused', 4000);
+  assert.equal(await p.evaluate(() => window.__device), 0);
+  assert.match(await p.evaluate(() => voiceStatus()), /recorded voice/);
+  // a clip that cannot be loaded falls back to the device voice
+  await p.evaluate(() => { delete clipBuffers.face_down; });
+  await click(p, '#btnOverlaySim');
+  await waitFor(p, () => S.session.phase === 'focusing', 'focusing again', 4000);
+  assert.equal(await p.evaluate(() => window.__device), 1, 'device voice used for the missing clip');
+  await p.close();
   noPageErrors();
 });
 

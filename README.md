@@ -12,6 +12,7 @@ A face-down focus timer for students. It works as a web page on a phone, and it 
 | `js/tracking.js` | Usage tracking: queue on the phone, sending, retries |
 | `js/group-net.js` | Connection of a group session (public MQTT server, or between tabs) |
 | `js/room-crypto.js` | Encryption and host signature for group sessions |
+| `assets/voice/` | The spoken alerts ("Face down", "Face up"...) as small recorded clips, so they sound natural on every device. Made with the free Piper voice `en_US-ljspeech-high` (public domain); how to change a phrase is in `CREDITS.txt` there |
 | `vendor/mqtt-5.17.0.min.js` | Copy of the MQTT library used for group sessions (exact version, MIT licence in `vendor/mqtt-LICENSE.md`) |
 | `api/track.js` | Small server function that receives usage data and writes it to PostgreSQL |
 | `lib/ingest.js` | Checks and cleans the incoming data, checks the phone's secret and the rate limits, then saves it in one transaction |
@@ -187,7 +188,7 @@ The tests use the demo buttons, not real sensors. Before a study, run the in-app
 - Add `?track=0` to the address to turn tracking off for a demo or test.
 - `?demo=1` (buttons instead of sensors) and `?speed=N` (faster clock) still work. Data from these runs is flagged in the `demo` and `test_speed` columns.
 - `?transport=local` makes group sessions work only between tabs of one browser, without the MQTT server (for testing).
-- `?voice=0` turns off the spoken "Face down" / "Face up".
+- `?voice=0` turns off the spoken alerts (beeps instead). If a recorded clip cannot be played, the device's own voice is used.
 
 ## Useful queries (Neon → SQL Editor)
 
