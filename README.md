@@ -302,7 +302,6 @@ DELETE FROM participants WHERE username = 'koki#4821';
 A device without a username (very old app version): `DELETE FROM devices WHERE device_id = '<id>';`
 
 ## Notes
-
 - If the phone is offline or the server is down, events wait on the phone (up to 500) and are sent later.
 - When the page is closed, the remaining events are sent once more. The server ignores repeats.
 - Group sessions still use a free public test server for live updates, separate from this database (see **Group sessions** above).
