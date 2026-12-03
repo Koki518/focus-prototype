@@ -9,7 +9,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
 // Copy of the MQTT library kept with the app (exact version), so it does not depend on an outside site.
 const MQTT_LIB = 'vendor/mqtt-5.17.0.min.js';
-const VERSION = '0.9.3';
+const VERSION = '0.9.4';
 const C = FocusCore;               // timer and sensor logic, in js/core.js
 // Face-down detection settings are in js/core.js (SETTINGS). Change them there if the sensor test
 // shows your phone needs other values.
@@ -321,7 +321,9 @@ let actx = null;
 function unlockAudio() {
   unlockSpeech();
   try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch (e) {}
+  loadClips();
 }
+
 function beep(freq, times) {
   if (!actx) return;
   try {
@@ -339,7 +341,14 @@ function buzz(pattern) { try { if (navigator.vibrate) navigator.vibrate(pattern)
 /* ---------- voice ("Face down" / "Face up") ---------- */
 const canSpeak = 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 let speechUnlocked = false, speechVoice = null;
-const speechState = { worked: false, failed: '' };
+const speechState = { worked: false, failed: '', clip: false };
+// recorded clips of the alerts (see "recorded voice" below)
+const CLIPS = {
+  face_down: 'assets/voice/face-down.mp3', face_up: 'assets/voice/face-up.mp3',
+  phone_moved: 'assets/voice/phone-moved.mp3', friend_picked_up: 'assets/voice/friend-picked-up.mp3',
+};
+const clipBuffers = {};
+let clipsRequested = false, clipPlaying = null;
 function pickVoice() {
   if (!canSpeak) return;
   try {
@@ -375,10 +384,44 @@ function say(text, fallback) {
 }
 function voiceStatus() {
   if (!SPEAK_FACE_STATE) return 'off (?voice=0)';
-  if (!canSpeak) return 'not supported: beeps instead';
-  if (speechState.worked) return 'yes' + (speechVoice ? ' (' + speechVoice.name + ')' : '');
+  if (!canSpeak && !Object.keys(clipBuffers).length) return 'not supported: beeps instead';
+  if (speechState.clip) return 'yes (recorded voice)';
+  if (speechState.worked) return 'yes (device voice ' + (speechVoice ? speechVoice.name : '') + ')';
   if (speechState.failed) return 'failed (' + speechState.failed + '): beeps instead';
+  if (Object.keys(clipBuffers).length === Object.keys(CLIPS).length) return 'recorded voice ready (flip the phone to hear it)';
   return 'supported' + (speechVoice ? ', voice ' + speechVoice.name : '') + ' (flip the phone to hear it)';
+}
+/* ---------- recorded voice ---------- */
+// The spoken alerts are recorded clips (assets/voice/, see CREDITS.txt there), so they sound natural on
+// every phone and laptop. Speech built into the device sounds robotic on many of them (Linux, older
+// Android), so it is only used if a clip cannot be played, and a beep after that.
+function loadClips() {
+  if (clipsRequested || !actx || !SPEAK_FACE_STATE) return;
+  clipsRequested = true;
+  for (const [name, url] of Object.entries(CLIPS)) {
+    fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status))))
+      // older Safari only has the callback form of decodeAudioData
+      .then((data) => new Promise((resolve, reject) => { const p = actx.decodeAudioData(data, resolve, reject); if (p && p.then) p.then(resolve, reject); }))
+      .then((buf) => { clipBuffers[name] = buf; })
+      .catch(() => { /* this clip falls back to the device voice */ });
+  }
+}
+function playClip(name) {
+  const buf = clipBuffers[name];
+  if (!buf || !actx || actx.state !== 'running') return false;
+  try {
+    if (clipPlaying) { try { clipPlaying.stop(); } catch (e) { /* already ended */ } }
+    try { if (canSpeak && speechSynthesis.speaking) speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    const src = actx.createBufferSource(); src.buffer = buf; src.connect(actx.destination); src.start();
+    clipPlaying = src; src.onended = () => { if (clipPlaying === src) clipPlaying = null; };
+    speechState.worked = true; speechState.clip = true;
+    return true;
+  } catch (e) { return false; }
+}
+// Says one of the alerts: the recorded clip, else the device voice (text), else fallback (a beep).
+function announce(clip, text, fallback) {
+  if (SPEAK_FACE_STATE && document.visibilityState === 'visible' && playClip(clip)) return;
+  say(text, fallback);
 }
 let wakeLock = null;
 async function keepAwake() {
@@ -519,7 +562,7 @@ function onFaceChange(down, reason) {
       if (!s.startedAt) s.startedAt = Date.now();
       logEvent(s.phase === 'armed' ? 'face_down_start' : 'face_down_resume');
       s.phase = 'focusing'; openStretch(); $('#overlay').hidden = true; keepAwake(); prepareLeaveAlert();
-      say(SAY_FACE_DOWN, () => beep(1046, 1));
+      announce('face_down', SAY_FACE_DOWN, () => beep(1046, 1));
       publishPresence(); render();
     }
   } else if (s.phase === 'focusing') {
@@ -534,7 +577,7 @@ function registerPickup(reason) {
   s.phase = 'paused';
   S.sensor.faceDown = false;   // to resume, the phone must be confirmed face-down and still again
   const moved = reason === 'pickup_motion';
-  buzz([250, 120, 250]); say(moved ? SAY_MOVED : SAY_FACE_UP, () => beep(880, 2));
+  buzz([250, 120, 250]); announce(moved ? 'phone_moved' : 'face_up', moved ? SAY_MOVED : SAY_FACE_UP, () => beep(880, 2));
   const group = S.mode === 'group';
   $('#overlayTitle').textContent = moved ? 'Your phone is moving' : 'You picked up your phone';
   $('#overlayText').textContent = (moved
@@ -796,7 +839,7 @@ async function onNetMessage(sub, data) {
     const pen = S.room.penalty && S.room.penalty !== 'No penalty' ? ' Stake: ' + S.room.penalty + '.' : '';
     toast(name + ' picked up their phone.' + pen);
     // Our phone is probably lying face-down, so the text alone would go unseen: say it, and vibrate.
-    if (S.screen === 'session') { say(SAY_OTHER_UP(name), () => beep(660, 2)); buzz([120, 80, 120]); }
+    if (S.screen === 'session') { announce('friend_picked_up', SAY_OTHER_UP(name), () => beep(660, 2)); buzz([120, 80, 120]); }
     render();
   }
 }
@@ -999,9 +1042,9 @@ $('#btnCsvThis').addEventListener('click', () => {
 /* ---------- sensor test ---------- */
 function onTestFlip(down, reason) {
   if (S.screen !== 'test' || !S.test.running) return;
-  if (down) { S.test.flips += 1; say(SAY_FACE_DOWN, () => beep(1046, 1)); buzz(80); }
-  else if (reason === 'pickup_motion') { S.test.moved += 1; say(SAY_MOVED, () => beep(392, 2)); buzz([40, 60, 40]); }
-  else { S.test.ups += 1; say(SAY_FACE_UP, () => beep(392, 1)); buzz([40, 60, 40]); }
+  if (down) { S.test.flips += 1; announce('face_down', SAY_FACE_DOWN, () => beep(1046, 1)); buzz(80); }
+  else if (reason === 'pickup_motion') { S.test.moved += 1; announce('phone_moved', SAY_MOVED, () => beep(392, 2)); buzz([40, 60, 40]); }
+  else { S.test.ups += 1; announce('face_up', SAY_FACE_UP, () => beep(392, 1)); buzz([40, 60, 40]); }
 }
 function renderTest() {
   const sn = S.sensor, t = S.test;

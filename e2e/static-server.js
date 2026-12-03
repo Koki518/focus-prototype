@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2' };
-const PUBLIC = /^\/(index\.html|css\/[\w.-]+\.css|js\/[\w.-]+\.js|vendor\/[\w.-]+\.js|vendor\/fonts\/[\w.-]+\.woff2)$/;   // nothing else is served
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.woff2': 'font/woff2', '.mp3': 'audio/mpeg' };
+const PUBLIC = /^\/(index\.html|css\/[\w.-]+\.css|js\/[\w.-]+\.js|vendor\/[\w.-]+\.js|vendor\/fonts\/[\w.-]+\.woff2|assets\/voice\/[\w.-]+\.mp3)$/;   // nothing else is served
 
 function start(port = 0) {
   const server = http.createServer((req, res) => {
