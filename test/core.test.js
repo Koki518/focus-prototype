@@ -160,3 +160,18 @@ test('usernames: what people type is cleaned, anything else is refused', () => {
     assert.equal(C.normalizeUsername(bad), '', String(bad));
   }
 });
+
+test('voice choice: a natural voice, never the joke voices iPhones list first', () => {
+  const v = (name, lang, extra) => ({ name, lang, localService: true, default: false, ...extra });
+  const iphone = [v('Albert', 'en-US'), v('Bad News', 'en-US'), v('Bubbles', 'en-US'), v('Eddy (English (US))', 'en-US'), v('Fred', 'en-US'),
+    v('Grandma (English (US))', 'en-US'), v('Samantha', 'en-US'), v('Daniel', 'en-GB'), v('Ava (Enhanced)', 'en-US'), v('Thomas', 'fr-FR')];
+  assert.equal(C.bestVoice(iphone, 'en-US').name, 'Ava (Enhanced)');
+  assert.equal(C.bestVoice(iphone.filter((x) => !/Ava/.test(x.name)), 'en-US').name, 'Samantha');
+  const android = [v('English United States', 'en_US'), v('Google US English', 'en-US', { localService: false })];
+  assert.equal(C.bestVoice(android, 'en-US').name, 'Google US English');
+  const windows = [v('Microsoft David - English (United States)', 'en-US'), v('Microsoft Aria Online (Natural) - English (United States)', 'en-US', { localService: false })];
+  assert.match(C.bestVoice(windows, 'en-US').name, /Aria Online \(Natural\)/);
+  assert.equal(C.bestVoice([v('Albert', 'en-US')], 'en-US').name, 'Albert', 'a bad voice still beats silence');
+  assert.equal(C.bestVoice([v('Thomas', 'fr-FR')], 'en-US'), null, 'never a voice of another language');
+  assert.equal(C.bestVoice([], 'en-US'), null);
+});

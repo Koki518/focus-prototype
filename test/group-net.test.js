@@ -94,3 +94,67 @@ test('falls back to this device only when the MQTT library cannot be loaded', as
   assert.equal(status, 'Offline: this device only');
   await net.close();
 });
+
+// Fake MQTT library with several brokers. Each phone can be told which brokers its network reaches.
+function fakeMqttWorld() {
+  const brokers = new Map();   // url -> { subs: Set<client>, retained: Map<topic, payload> }
+  const broker = (url) => { if (!brokers.has(url)) brokers.set(url, { subs: new Set(), retained: new Map() }); return brokers.get(url); };
+  const libFor = (reachable) => ({
+    connect(url) {
+      const handlers = {}, b = broker(url);
+      const c = {
+        connected: false,
+        on(ev, fn) { (handlers[ev] = handlers[ev] || []).push(fn); return c; },
+        emit(ev, ...a) { for (const fn of handlers[ev] || []) fn(...a); },
+        subscribe(prefix) {
+          c.prefix = prefix.replace('/#', '/'); b.subs.add(c);
+          for (const [t, p] of b.retained) if (t.startsWith(c.prefix)) c.emit('message', t, Buffer.from(p));
+        },
+        publish(topic, payload, opts) {
+          if (!c.connected) return;
+          if (opts && opts.retain) b.retained.set(topic, payload);
+          for (const s of b.subs) if (topic.startsWith(s.prefix)) s.emit('message', topic, Buffer.from(payload));
+        },
+        end() { c.connected = false; b.subs.delete(c); },
+      };
+      if (reachable.includes(url)) setTimeout(() => { c.connected = true; c.emit('connect'); }, 5);
+      else setTimeout(() => c.emit('close'), 5);   // like the real library when a connection attempt fails
+      return c;
+    },
+  });
+  return { libFor };
+}
+
+test('two phones meet even when one of them cannot reach the first broker; messages arrive once', async () => {
+  const world = fakeMqttWorld();
+  const BROKERS = ['wss://one', 'wss://two'];
+  const mk = (id, reachable, got) => connectRoom({
+    code: 'ABCDEFGH', memberId: id, transport: 'mqtt', brokers: BROKERS, randomId: () => 'xxxx',
+    loadMqtt: async () => world.libFor(reachable), onStatus: () => {}, onConnect: () => {},
+    onMessage: (sub, d) => { got.push([sub, d]); },
+  });
+  const gotA = [], gotB = [];
+  const a = await mk('a', ['wss://one', 'wss://two'], gotA);   // reaches both
+  const b = await mk('b', ['wss://two'], gotB);                // its network blocks broker one
+  await sleep(50);
+  assert.equal(a.connected, true); assert.equal(b.connected, true);
+  await a.pub('config', { state: 'lobby' }, true);
+  await b.pub('events', { type: 'pickup', id: 'b' });
+  await sleep(50);
+  assert.deepEqual(gotB.filter(([s]) => s === 'config').map(([, d]) => d.state), ['lobby'], 'once, not once per broker');
+  assert.deepEqual(gotA.filter(([s]) => s === 'events').map(([, d]) => d.type), ['pickup']);
+  await a.close(); await b.close();
+});
+
+test('a phone that reaches no broker is not shown as connected', async () => {
+  const world = fakeMqttWorld();
+  let status = '';
+  const net = await connectRoom({
+    code: 'ABCDEFGH', memberId: 'a', transport: 'mqtt', brokers: ['wss://one', 'wss://two'], randomId: () => 'x',
+    loadMqtt: async () => world.libFor([]), onStatus: (s) => { status = s; }, onConnect: () => {}, onMessage: () => {},
+  });
+  await sleep(30);
+  assert.equal(net.connected, false);
+  assert.equal(status, 'Connecting…', 'not "Reconnecting" before the first connection');
+  await net.close();
+});

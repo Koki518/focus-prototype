@@ -9,7 +9,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
 // Copy of the MQTT library kept with the app (exact version), so it does not depend on an outside site.
 const MQTT_LIB = 'vendor/mqtt-5.17.0.min.js';
-const VERSION = '0.9';
+const VERSION = '0.9.3';
 const C = FocusCore;               // timer and sensor logic, in js/core.js
 // Face-down detection settings are in js/core.js (SETTINGS). Change them there if the sensor test
 // shows your phone needs other values.
@@ -20,9 +20,10 @@ const SPEAK_FACE_STATE = params.get('voice') !== '0';
 const SAY_FACE_DOWN = 'Face down';  // spoken when the phone is laid face-down
 const SAY_FACE_UP = 'Face up';      // spoken when the phone is picked up
 const SAY_MOVED = 'Phone moved';   // spoken when a face-down phone keeps moving (held in the hand)
+const SAY_OTHER_UP = (name) => name + ' picked up their phone';   // spoken on the others' phones in a group
 const SPEECH_LANG = 'en-US';        // voice language, e.g. 'ja-JP' if you write the phrases in Japanese
 
-// Usage tracking: taps, screens and focus sessions are sent to our database (MongoDB) through this address,
+// Usage tracking: taps, screens and focus sessions are sent to our database (PostgreSQL) through this address,
 // only if the user agreed. Use the full https://… address if the page is hosted on a different site than the API.
 // Add ?track=0 to the address to turn tracking off (for demos and tests).
 const TRACK_ENDPOINT = params.get('track') === '0' ? '' : '/api/track';
@@ -342,11 +343,7 @@ const speechState = { worked: false, failed: '' };
 function pickVoice() {
   if (!canSpeak) return;
   try {
-    const want = SPEECH_LANG.toLowerCase(), base = want.slice(0, 2);
-    const vs = speechSynthesis.getVoices() || [];
-    const lang = (v) => String(v.lang || '').toLowerCase().replace('_', '-');
-    speechVoice = vs.find((v) => lang(v) === want && v.localService) || vs.find((v) => lang(v) === want) ||
-      vs.find((v) => lang(v).startsWith(base)) || null;
+    speechVoice = C.bestVoice(speechSynthesis.getVoices() || [], SPEECH_LANG);   // the best-sounding one (js/core.js)
   } catch (e) {}
 }
 if (canSpeak) {
@@ -366,7 +363,7 @@ function say(text, fallback) {
     if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
     if (speechSynthesis.paused) speechSynthesis.resume();
     const u = new SpeechSynthesisUtterance(text);
-    u.lang = SPEECH_LANG; if (speechVoice) u.voice = speechVoice; u.rate = 1; u.pitch = 1; u.volume = 1;
+    u.lang = SPEECH_LANG; if (speechVoice) u.voice = speechVoice; u.rate = 0.95; u.pitch = 1; u.volume = 1;   // a touch slower: calmer
     u.onstart = () => { speechState.worked = true; };
     u.onerror = (e) => {
       const err = e && e.error;
@@ -379,9 +376,9 @@ function say(text, fallback) {
 function voiceStatus() {
   if (!SPEAK_FACE_STATE) return 'off (?voice=0)';
   if (!canSpeak) return 'not supported: beeps instead';
-  if (speechState.worked) return 'yes';
+  if (speechState.worked) return 'yes' + (speechVoice ? ' (' + speechVoice.name + ')' : '');
   if (speechState.failed) return 'failed (' + speechState.failed + '): beeps instead';
-  return 'supported (flip the phone to hear it)';
+  return 'supported' + (speechVoice ? ', voice ' + speechVoice.name : '') + ' (flip the phone to hear it)';
 }
 let wakeLock = null;
 async function keepAwake() {
@@ -521,7 +518,7 @@ function onFaceChange(down, reason) {
     if (s.phase === 'armed' || s.phase === 'paused') {
       if (!s.startedAt) s.startedAt = Date.now();
       logEvent(s.phase === 'armed' ? 'face_down_start' : 'face_down_resume');
-      s.phase = 'focusing'; openStretch(); $('#overlay').hidden = true; keepAwake();
+      s.phase = 'focusing'; openStretch(); $('#overlay').hidden = true; keepAwake(); prepareLeaveAlert();
       say(SAY_FACE_DOWN, () => beep(1046, 1));
       publishPresence(); render();
     }
@@ -529,6 +526,8 @@ function onFaceChange(down, reason) {
     registerPickup(reason === 'pickup_motion' ? 'pickup_motion' : undefined);
   }
 }
+// Keeps a ready-encrypted "left the app" alert while focusing in a group (see registerPickup).
+let leaveAlert = null;
 function registerPickup(reason) {
   const s = S.session;
   closeStretch(); s.pickups += 1; logEvent(reason || 'pickup');
@@ -543,8 +542,22 @@ function registerPickup(reason) {
     : 'Timer paused. Put it back face-down to continue.') +
     (group ? ' Your group can see it.' + (S.room.penalty !== 'No penalty' ? ' Stake: ' + S.room.penalty + '.' : '') : '');
   $('#overlay').hidden = false;
-  if (group && S.net) S.net.pub('events', { type: 'pickup', id: S.me.id, name: S.me.name, pickups: s.pickups });
+  if (group && S.net) {
+    // Leaving the app: the phone freezes the page almost at once, too fast to encrypt, so the alert
+    // prepared in advance goes out immediately.
+    if (reason === 'left_app' && leaveAlert && leaveAlert.pickups === s.pickups && leaveAlert.net === S.net) S.net.sendNow('events', leaveAlert.txt);
+    else S.net.pub('events', { type: 'pickup', id: S.me.id, name: S.me.name, pickups: s.pickups, reason: reason || 'pickup' });
+    leaveAlert = null;
+  }
   publishPresence(); render();
+}
+function prepareLeaveAlert() {
+  const s = S.session, net = S.net;
+  if (S.mode !== 'group' || !net || !s) return;
+  const pickups = s.pickups + 1;
+  net.prepare('events', { type: 'pickup', id: S.me.id, name: S.me.name, pickups, reason: 'left_app' })
+    .then((txt) => { if (S.net === net && S.session === s && s.pickups === pickups - 1) leaveAlert = { txt, pickups, net }; })
+    .catch(() => {});
 }
 // endedAt: when the planned time ran out, if that was earlier than now (for example while the screen was off).
 function completeSession(early, endedAt) {
@@ -625,7 +638,9 @@ function tickTimer(now, dt) {
   if (S.mode === 'group' && now - loop.lastRowRender > 1000) { loop.lastRowRender = now; renderTable('#sessMembers', { stats: true }); }
 }
 function tickGroup(now) {
-  if (S.mode === 'group' && S.net && now - loop.lastPresence > 5000) publishPresence();
+  // Status and room settings are re-sent every 5 s. The public servers do not reliably keep messages for
+  // people who join later, so nobody depends on that: a newcomer has everything within 5 s at most.
+  if (S.mode === 'group' && S.net && now - loop.lastPresence > 5000) { publishPresence(); if (S.isHost) publishConfig(); }
   // re-render now and then so members who stopped sending show "no signal"
   if ((S.screen === 'lobby' || S.screen === 'session' || S.screen === 'summary') && now - loop.lastStaleRender > 5000) {
     loop.lastStaleRender = now;
@@ -697,6 +712,17 @@ function creditScreenOff(s) {
 // Group sessions use a public MQTT server. Every message is encrypted with a key made from the room
 // code, on a topic name also made from the code (js/group-net.js, js/room-crypto.js), so people on the
 // server who do not know the code can neither read nor fake messages. The host signs the room settings.
+// Each status message carries an increasing number (at). Messages travel through two servers, so an
+// older one can arrive after a newer one; members keep only the newest per person (memberAt).
+let lastAt = 0;
+function nextAt() { lastAt = Math.max(Date.now(), lastAt + 1); return lastAt; }
+const memberAt = new Map();   // member id -> newest "at" seen, kept after they leave (no ghosts)
+function isOlder(id, at) {
+  if (typeof at !== 'number' || !Number.isFinite(at)) return false;   // older app versions, or a "gone" sent by the server
+  if (at <= (memberAt.get(id) || 0)) return true;
+  memberAt.set(id, at);
+  return false;
+}
 function publishPresence() {
   if (S.mode !== 'group' || !S.net) return;
   loop.lastPresence = performance.now();
@@ -706,6 +732,7 @@ function publishPresence() {
     focusedSec: s ? Math.round(s.focusedMs / 1000) : 0,
     remainingSec: s ? Math.round(s.remainingMs / 1000) : 0,
     pickups: s ? s.pickups : 0,
+    at: nextAt(),
   };
   S.net.pub('members/' + S.me.id, me, true);
 }
@@ -741,7 +768,16 @@ async function onNetMessage(sub, data) {
     render();
   } else if (sub.startsWith('members/')) {
     const id = str(sub.slice(8), 20);
-    if (data.gone) { S.members.delete(id); render(); return; }
+    if (isOlder(id, data.at)) return;   // arrived late through the slower server
+    if (data.gone) {
+      // During a session, someone whose phone dropped off stays at the table as "Left the app".
+      const m = S.members.get(id);
+      if (m && S.session && S.session.phase !== 'done' && m.status !== 'done') { m.status = 'away'; m.receivedAt = Date.now(); }
+      else S.members.delete(id);
+      render(); return;
+    }
+    // Someone new: answer at once (status, and the host its settings), so they see the room right away.
+    if (!S.members.has(id) && id !== S.me.id) { publishPresence(); if (S.isHost) publishConfig(); }
     S.members.set(id, {
       id, name: str(data.name, 24) || 'Someone', status: SEAT[data.status] ? data.status : 'lobby',
       focusedSec: clamp(data.focusedSec, 0, 86400), remainingSec: clamp(data.remainingSec, 0, 86400),
@@ -751,9 +787,17 @@ async function onNetMessage(sub, data) {
   } else if (sub === 'events') {
     if (data.type !== 'pickup' || data.id === S.me.id) return;
     const name = str(data.name, 24) || 'Someone';
+    // their seat flips at once, without waiting for their next status message
+    const m = S.members.get(str(data.id, 20));
+    if (m) {
+      m.status = data.reason === 'left_app' ? 'away' : 'phone_up';
+      m.pickups = Math.max(m.pickups, clamp(data.pickups, 0, 999)); m.receivedAt = Date.now();
+    }
     const pen = S.room.penalty && S.room.penalty !== 'No penalty' ? ' Stake: ' + S.room.penalty + '.' : '';
     toast(name + ' picked up their phone.' + pen);
-    buzz(120);
+    // Our phone is probably lying face-down, so the text alone would go unseen: say it, and vibrate.
+    if (S.screen === 'session') { say(SAY_OTHER_UP(name), () => beep(660, 2)); buzz([120, 80, 120]); }
+    render();
   }
 }
 function setNetStatus(t) { S.netStatus = t; if (S.screen === 'lobby' || S.screen === 'session') render(); }
@@ -786,7 +830,7 @@ async function joinRoom(code, asHost) {
     toast('Group sessions need the https:// address of the app.');
     S.mode = 'solo'; S.isHost = false; S.room = null; show('home'); return;
   }
-  S.mode = 'group'; S.isHost = asHost; S.members.clear(); S.session = null;
+  S.mode = 'group'; S.isHost = asHost; S.members.clear(); memberAt.clear(); S.session = null;
   if (!asHost) S.room = { code, state: 'lobby' };
   const room = S.room;
   show('lobby');
@@ -805,7 +849,11 @@ function startGroupSession() {
   show('session'); publishPresence();
 }
 function leaveRoom() {
-  if (S.net) { S.net.sayGone(); S.net.close(); }
+  if (S.net) {
+    S.net.sayGone();                                                // at once, in case the page closes now
+    S.net.pub('members/' + S.me.id, { gone: true, at: nextAt() }, true);   // numbered, so a late status cannot bring us back
+    S.net.close();                                                  // waits for the message above to be sent
+  }
   S.net = null; S.session = null; S.room = null; S.hostKey = null; S.members.clear(); S.isHost = false; S.mode = 'solo';
   releaseWake(); $('#overlay').hidden = true; show('home');
 }

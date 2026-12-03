@@ -187,6 +187,46 @@ test('group session between tabs: 8-character code, encryption, host signature, 
   noPageErrors();
 });
 
+test('group: a pick-up is announced out loud to the others, even when the phone leaves the app', { skip }, async () => {
+  const host = await open('?demo=1&track=0&transport=local', 'announce-host');
+  await ensureName(host, 'Hana'); await click(host, '#btnCreate'); await click(host, '#btnSetupGo');
+  await waitFor(host, () => S.net && S.net.connected, 'host lobby', 8000);
+  const code = await host.evaluate(() => S.room.code);
+  const mem = await open('?demo=1&track=0&transport=local#join=' + code, 'announce-member');
+  await ensureName(mem, 'Koki'); await click(mem, '#btnJoin');
+  await waitFor(host, () => S.members.size === 2, 'host sees member', 8000);
+  await click(host, '#btnStartAll');
+  await waitFor(mem, () => S.screen === 'session', 'member session', 5000);
+  await click(host, '#btnEnable'); await click(mem, '#btnEnable');
+  await click(host, '#btnSimDown'); await click(mem, '#btnSimDown');
+  await waitFor(mem, () => S.session.phase === 'focusing' && !!leaveAlert, 'member focusing, leave alert ready', 5000);
+  await host.evaluate(() => { window.__said = []; window.say = (t, fb) => { window.__said.push(t); }; });
+
+  // the member leaves the app: the prepared alert is sent at once, without waiting for encryption
+  await mem.evaluate(() => { window.__now = 0; const o = S.net.sendNow; S.net.sendNow = (...a) => { window.__now += 1; return o(...a); }; registerPickup('left_app'); });
+  assert.equal(await mem.evaluate(() => window.__now), 1, 'sent with sendNow');
+  await setVisibility(mem, 'hidden');   // as on a phone: the app is now in the background
+  await waitFor(host, () => window.__said.includes('Koki picked up their phone'), 'spoken on the host phone', 5000);
+  await waitFor(host, () => { const m = [...S.members.values()].find((x) => x.name === 'Koki'); return m && m.status === 'away' && m.pickups === 1; }, 'seat shows "Left the app"', 3000);
+
+  // back, face-down again, then picked up normally: announced again, once
+  await setVisibility(mem, 'visible');
+  await click(mem, '#btnOverlaySim');
+  await waitFor(mem, () => S.session.phase === 'focusing' && leaveAlert && leaveAlert.pickups === 2, 'focusing again, next alert ready', 5000);
+  await click(mem, '#btnSimUp');
+  await waitFor(host, () => window.__said.length === 2, 'second pick-up spoken', 5000);
+  await sleep(500);
+  assert.equal(await host.evaluate(() => window.__said.length), 2, 'each pick-up announced once');
+  await waitFor(host, () => { const m = [...S.members.values()].find((x) => x.name === 'Koki'); return m && m.pickups === 2; }, 'pick-ups counted', 3000);
+
+  // the member's phone drops off mid-session: the seat stays, as "Left the app"
+  const memberId = await mem.evaluate(() => S.me.id);
+  await mem.evaluate(() => S.net.sayGone());
+  await waitFor(host, (id) => S.members.has(id) && S.members.get(id).status === 'away', 'seat kept as away', 3000, memberId);
+  await host.close(); await mem.close();
+  noPageErrors();
+});
+
 test('wrong room codes are refused with a clear message', { skip }, async () => {
   const p = await open('?demo=1&track=0', 'join');
   await ensureName(p, 'Koki');
@@ -318,5 +358,50 @@ test('group session over the real public MQTT server', { skip: skip || (process.
   await waitFor(mem, () => S.members.size === 2 && !!S.room.penalty, 'member sees room', 30000);
   await waitFor(host, () => S.members.size === 2, 'host sees member', 30000);
   await host.close(); await mem.close();
+  noPageErrors();
+});
+
+// The bug seen on real phones: one phone's network could not reach the first server in time, so the two
+// phones ended up on different servers and never saw each other. Here the friend's browser cannot reach
+// the first server at all (its address is redirected to nowhere), and a whole session must still work.
+test('group session works when one phone cannot reach the first server (real servers)', { skip: skip || (process.env.E2E_MQTT === '1' ? false : 'set E2E_MQTT=1 (needs internet)') }, async () => {
+  const firstHost = new URL(fs.readFileSync(require.resolve('../js/app.js'), 'utf8').match(/const BROKERS = \['([^']+)'/)[1]).hostname;
+  assert.equal(firstHost, 'broker.hivemq.com');
+  const blocked = await require('puppeteer-core').launch({ executablePath: CHROME, headless: true, timeout: 120000,
+    args: ['--no-sandbox', '--disable-dev-shm-usage', '--host-resolver-rules=MAP ' + firstHost + ' 0.0.0.0'] });
+  try {
+    const host = await open('?demo=1&track=0', 'split-host');
+    await ensureName(host, 'Hana'); await click(host, '#btnCreate');
+    await click(host, '#durationChips .chip[data-min="1"]'); await click(host, '#btnSetupGo');
+    await waitFor(host, () => S.net && S.net.connected, 'host connected', 30000);
+    const code = await host.evaluate(() => S.room.code);
+
+    const mem = await blocked.newPage();
+    mem.on('pageerror', (e) => errors.push('split-member: ' + e.message));
+    await mem.goto(BASE + '?demo=1&track=0&speed=10#join=' + code, { waitUntil: 'load' });
+    await ensureName(mem, 'Koki');
+    await click(mem, '#btnJoin');
+    await waitFor(mem, () => S.members.size === 2 && !!S.room.penalty, 'friend sees the room and the host', 30000);
+    await waitFor(host, () => S.members.size === 2, 'host sees the friend', 30000);
+
+    await waitFor(host, () => !document.querySelector('#btnStartAll').disabled, 'start allowed', 5000);
+    await click(host, '#btnStartAll');
+    await waitFor(mem, () => S.screen === 'session', 'friend session started', 15000);
+    await click(host, '#btnEnable'); await click(mem, '#btnEnable');
+    await click(host, '#btnSimDown'); await click(mem, '#btnSimDown');
+    await waitFor(mem, () => S.session.phase === 'focusing', 'friend focusing', 5000);
+    await click(mem, '#btnSimUp');
+    await waitFor(host, () => /Koki picked up/.test(document.querySelector('#toast').textContent), 'pick-up alert reached the host', 15000);
+    const alerts = await host.evaluate(() => S.room && document.querySelector('#toast').textContent);
+    assert.ok(!/Koki picked up.*Koki picked up/.test(alerts));
+
+    await click(host, '#btnEnd');
+    await waitFor(mem, () => S.screen === 'summary', 'friend summary', 15000);
+    await click(mem, '#btnHome');
+    await waitFor(host, () => S.members.size === 1, 'friend left the room', 15000);
+    await sleep(6000);   // late messages from the slower server must not bring the friend back
+    assert.equal(await host.evaluate(() => S.members.size), 1, 'no ghost seat');
+    await host.close();
+  } finally { await blocked.close(); }
   noPageErrors();
 });
