@@ -287,6 +287,7 @@ test('first launch: welcome screen asks the name once, then home', { skip }, asy
   const username = await p.evaluate(() => S.me.username);
   assert.match(username, /^linh#\d{4}$/);
   assert.equal(await p.evaluate(() => document.querySelector('#meUsername').textContent), username);
+  assert.equal(await p.evaluate(() => document.querySelector('#homeUsername').textContent), username, 'shown on the home screen too');
   assert.equal(await p.evaluate(() => S.me.username), username, 'changing the name keeps the username');
   await ctx.close();
   noPageErrors();

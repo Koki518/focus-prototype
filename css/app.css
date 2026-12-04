@@ -50,6 +50,10 @@ section {
   padding: calc(16px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
 }
 .actions { margin-top: auto; padding-top: 16px; display: grid; gap: 10px; }
+/* Nothing on a screen ever shrinks to fit: when a screen is taller than the phone, it scrolls.
+   (Safari can otherwise squeeze fields and chip groups into each other on small screens.) */
+section > * { flex-shrink: 0; min-width: 0; }
+fieldset { min-width: 0; }
 .actions.quiet { margin-top: 8px; }
 
 /* ---------- type ---------- */
@@ -65,7 +69,19 @@ p { margin: 0; }
 
 /* ---------- top bar ---------- */
 .bar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; gap: 12px; }
-.hello { font-weight: 650; font-size: 17px; }
+.hello { font-weight: 650; font-size: 17px; margin: 0; }
+.who { display: grid; gap: 2px; min-width: 0; justify-items: start; }
+.username-tag {
+  border: 0; background: none; padding: 0; color: var(--slate); font-size: 14px; font-weight: 600;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere; text-align: left;
+}
+/* the username on the You page: the person's ID for the study, so it is easy to read and copy */
+.id-card { background: var(--mist); border-radius: var(--radius); padding: 18px 18px 16px; display: grid; gap: 8px; }
+.id-label { margin: 0; font-size: 14px; font-weight: 650; color: var(--slate); }
+.id-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.id-value { margin: 0; font-size: 26px; font-weight: 750; letter-spacing: -.01em; color: var(--ink); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; min-width: 0; }
+.id-card .btn.small { align-self: center; }
+.id-card .hint { margin: 0; }
 .bar-title { font-weight: 650; }
 .back {
   border: 0; background: none; padding: 10px 12px 10px 0; font-weight: 600; color: var(--ink);
@@ -156,7 +172,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 10px; }
   transform: translateY(-8px) rotate(-10deg);
 }
 .phone.up::before, .seat[data-state="up"] .phone::before {
-  content: ""; position: absolute; inset: 6px; border-radius: 6px; background: var(--flag-tint);
+  content: ""; position: absolute; top: 6px; right: 6px; bottom: 6px; left: 6px; border-radius: 6px; background: var(--flag-tint);
 }
 .seat[data-state="ready"] .phone { box-shadow: inset 0 0 0 2px var(--ink); }
 .seat[data-state="away"] .phone { box-shadow: inset 0 0 0 2px var(--flag); opacity: .55; }
@@ -193,7 +209,7 @@ fieldset.choice legend { padding: 0; margin-bottom: 10px; }
 .rows { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--line); }
 .rows li { border-bottom: 1px solid var(--line); }
 .row {
-  width: 100%; border: 0; background: none; padding: 18px 0; display: flex; justify-content: space-between; align-items: center;
+  width: 100%; flex-wrap: wrap; row-gap: 4px; border: 0; background: none; padding: 18px 0; display: flex; justify-content: space-between; align-items: center;
   gap: 12px; font-weight: 600; text-align: left;
 }
 .row-value { color: var(--slate); font-weight: 500; font-size: 15px; display: inline-flex; align-items: center; gap: 10px; }
@@ -258,7 +274,7 @@ body.focus .demo { border-color: #3A4660; }
 
 /* ---------- picked-up alert ---------- */
 .overlay {
-  position: fixed; inset: 0; z-index: 20; background: var(--flag); color: #fff;
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; background: var(--flag); color: #fff;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
   padding: 32px; text-align: center;
 }
@@ -266,10 +282,10 @@ body.focus .demo { border-color: #3A4660; }
 .overlay p { max-width: 24em; color: #FFE9E6; }
 .overlay .btn { max-width: 320px; }
 .overlay .phone.up { --w: 48px; --h: 84px; border-radius: 13px; box-shadow: inset 0 0 0 3px #fff; background: transparent; margin-bottom: 8px; }
-.overlay .phone.up::before { background: rgba(255,255,255,.25); inset: 8px; border-radius: 7px; }
+.overlay .phone.up::before { background: rgba(255,255,255,.25); top: 8px; right: 8px; bottom: 8px; left: 8px; border-radius: 7px; }
 
 /* ---------- consent sheet ---------- */
-.sheet-backdrop { position: fixed; inset: 0; z-index: 25; background: rgba(23, 32, 51, .45); display: flex; align-items: flex-end; justify-content: center; }
+.sheet-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 25; background: rgba(23, 32, 51, .45); display: flex; align-items: flex-end; justify-content: center; }
 .sheet {
   background: var(--paper); width: 100%; max-width: 460px; border-radius: 28px 28px 0 0;
   padding: 28px 24px calc(20px + env(safe-area-inset-bottom)); display: grid; gap: 14px;
@@ -296,5 +312,24 @@ body.focus .demo { border-color: #3A4660; }
 .restore summary::-webkit-details-marker { display: none; }
 .restore[open] summary { color: var(--slate); }
 .restore .field { margin-top: 8px; }
-#meUsername { font-variant-numeric: tabular-nums; color: var(--ink); }
-#btnUsername .row-value::after { display: none; }
+
+/* ---------- older iPhones (Safari before iOS 14.5) ----------
+   They have no "gap" in flexbox, so boxes would touch or run into each other. A small check in
+   index.html adds the class no-flexgap to <html> on those phones, and margins give the same spacing. */
+.no-flexgap section > * + * { margin-top: 16px; }
+.no-flexgap section > .actions { margin-top: auto; padding-top: 16px; }
+.no-flexgap .bar > * + *, .no-flexgap .id-line > * + * { margin-left: 12px; }
+.no-flexgap .me-head > * + * { margin-left: 16px; }
+.no-flexgap .back::before { margin-right: 6px; }
+.no-flexgap .net.live::before { margin-right: 6px; }
+.no-flexgap .row-value::after { margin-left: 10px; }
+.no-flexgap .row > * + * { margin-left: 12px; }
+.no-flexgap .chips { margin-bottom: -8px; }
+.no-flexgap .chips > * { margin: 0 8px 8px 0; }
+.no-flexgap .demo-row > * { margin: 0 4px 8px; }
+.no-flexgap .table:not(.hero) { padding-bottom: 2px; }
+.no-flexgap .table > * { margin: 0 5px 22px; }
+.no-flexgap .table.hero > * { margin: 0 15px 0; }
+.no-flexgap .totals > * + * { margin-left: 32px; }
+.no-flexgap .stats > div > * + * { margin-left: 16px; }
+.no-flexgap .overlay > * + * { margin-top: 16px; }

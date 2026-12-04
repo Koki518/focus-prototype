@@ -9,6 +9,17 @@
 <title>Study Together, Phones Down</title>
 <link rel="preload" href="vendor/fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="css/app.css">
+<script>
+  // Older iPhones (Safari before iOS 14.5) have no "gap" in flexbox: switch to margins (css/app.css, .no-flexgap).
+  (function () {
+    var d = document.createElement('div'), h = document.documentElement;
+    d.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden';
+    d.appendChild(document.createElement('div')); d.appendChild(document.createElement('div'));
+    h.appendChild(d);
+    if (d.scrollHeight !== 1) h.className += ' no-flexgap';
+    h.removeChild(d);
+  })();
+</script>
 </head>
 <body>
 <main id="app">
@@ -42,7 +53,10 @@
   <!-- HOME -->
   <section data-screen="home" hidden>
     <header class="bar">
-      <p class="hello" id="homeHello">Hi</p>
+      <div class="who">
+        <p class="hello" id="homeHello">Hi</p>
+        <button class="username-tag" id="homeUsername" aria-label="Your username. Tap to copy it."></button>
+      </div>
       <button class="avatar" id="btnMe" aria-label="Your profile, history and settings"><span id="meInitial"></span></button>
     </header>
     <div class="table hero" aria-hidden="true">
@@ -83,13 +97,19 @@
         <input id="meName" type="text" maxlength="24" autocomplete="given-name">
       </div>
     </div>
+    <div class="id-card">
+      <p class="id-label">Your username</p>
+      <div class="id-line">
+        <p class="id-value" id="meUsername"></p>
+        <button class="btn small secondary" id="btnUsername">Copy</button>
+      </div>
+      <p class="hint">Your ID for the study. On a new phone, type it under “Used the app before?” to keep your sessions together.</p>
+    </div>
     <ul class="rows">
-      <li><button class="row" id="btnUsername"><span>Username</span><span class="row-value" id="meUsername"></span></button></li>
       <li><button class="row" id="btnHistory"><span>My sessions</span><span class="row-value" id="histCount"></span></button></li>
       <li><button class="row" id="btnTest"><span>Sensor test</span><span class="row-value">Check this phone</span></button></li>
       <li><button class="row" id="btnConsent"><span>Usage data</span><span class="row-value" id="consentValue"></span></button></li>
     </ul>
-    <p class="fine">Changing phone? Type your username on the new one so your sessions stay together.</p>
     <p class="fine" id="meId"></p>
     <p class="fine">A student prototype. Group sessions use a public test server, so use first names only. Version <span id="ver"></span>.</p>
   </section>

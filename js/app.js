@@ -9,7 +9,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 const BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
 // Copy of the MQTT library kept with the app (exact version), so it does not depend on an outside site.
 const MQTT_LIB = 'vendor/mqtt-5.17.0.min.js';
-const VERSION = '0.9.4';
+const VERSION = '0.9.5';
 const C = FocusCore;               // timer and sensor logic, in js/core.js
 // Face-down detection settings are in js/core.js (SETTINGS). Change them there if the sensor test
 // shows your phone needs other values.
@@ -135,6 +135,7 @@ function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 function renderHome() {
   $('#homeHello').textContent = 'Hi ' + S.me.name;
   $('#meInitial').textContent = initial(S.me.name);
+  $('#homeUsername').textContent = S.me.username;
   const last = loadList('stpd_sessions').slice(-1)[0];
   const lastEl = $('#homeLast');
   lastEl.hidden = !last;
@@ -945,10 +946,12 @@ $('#name').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btnWe
 
 $('#btnMe').addEventListener('click', () => show('me'));
 $('#btnMeBack').addEventListener('click', () => show('home'));
-$('#btnUsername').addEventListener('click', () => {
-  if (!navigator.clipboard) return;
-  navigator.clipboard.writeText(S.me.username).then(() => toast('Username copied.'), () => {});
-});
+function copyUsername() {
+  if (!navigator.clipboard) { toast('Your username: ' + S.me.username); return; }
+  navigator.clipboard.writeText(S.me.username).then(() => toast('Username copied: ' + S.me.username), () => toast('Your username: ' + S.me.username));
+}
+$('#btnUsername').addEventListener('click', copyUsername);
+$('#homeUsername').addEventListener('click', copyUsername);
 $('#restoreUsername').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#btnWelcomeGo').click(); });
 $('#meName').addEventListener('change', (e) => {
   if (setName(e.target.value)) toast('Name saved.'); else e.target.value = S.me.name;
