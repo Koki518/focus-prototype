@@ -1,6 +1,6 @@
 {
   "name": "study-together-phones-down",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "private": true,
   "description": "Face-down focus timer prototype with usage tracking in PostgreSQL",
   "engines": {
